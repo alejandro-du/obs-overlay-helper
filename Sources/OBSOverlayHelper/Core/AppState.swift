@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import KeyboardShortcuts
 
@@ -18,6 +19,8 @@ enum OverlayPosition: String, CaseIterable, Identifiable {
     case bottomLeft = "Bottom Left"
     case bottomRight = "Bottom Right"
     var id: String { rawValue }
+
+    static let corners: [Self] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
 }
 
 class AppState: ObservableObject {
@@ -38,6 +41,56 @@ class AppState: ObservableObject {
     
     @AppStorage("offsetX_bottomRight") var offsetX_bottomRight: Double = 0 { didSet { objectWillChange.send() } }
     @AppStorage("offsetY_bottomRight") var offsetY_bottomRight: Double = 0 { didSet { objectWillChange.send() } }
+
+    @AppStorage("overlayPositions") private var savedPositions = Data() {
+        didSet { objectWillChange.send() }
+    }
+
+    var targetScreen: NSScreen? {
+        let screens = NSScreen.screens
+        return screens.first { $0.localizedName == targetDisplayName } ?? screens.first
+    }
+
+    func origin(for position: OverlayPosition, on displaySize: CGSize) -> CGPoint {
+        if let origin = positionOrigins[position.rawValue] {
+            return origin
+        }
+
+        // Derive the original placement until this position is edited.
+        let right = displaySize.width - overlayWidth
+        let bottom = displaySize.height - overlayHeight
+        switch position {
+        case .fullscreen: return .zero
+        case .topLeft: return CGPoint(x: offsetX_topLeft, y: offsetY_topLeft)
+        case .topRight: return CGPoint(x: right - offsetX_topRight, y: offsetY_topRight)
+        case .bottomLeft: return CGPoint(x: offsetX_bottomLeft, y: bottom - offsetY_bottomLeft)
+        case .bottomRight: return CGPoint(x: right - offsetX_bottomRight, y: bottom - offsetY_bottomRight)
+        }
+    }
+
+    func setOrigin(_ origin: CGPoint, for position: OverlayPosition) {
+        var origins = positionOrigins
+        origins[position.rawValue] = origin
+        positionOrigins = origins
+    }
+
+    func setOverlayDimension(_ dimension: ReferenceWritableKeyPath<AppState, Double>, to value: Double) {
+        guard value != self[keyPath: dimension] else { return }
+        if let displaySize = targetScreen?.frame.size {
+            let origins = OverlayPosition.corners.map { ($0.rawValue, origin(for: $0, on: displaySize)) }
+            positionOrigins = Dictionary(uniqueKeysWithValues: origins)
+        }
+        self[keyPath: dimension] = value
+    }
+
+    private var positionOrigins: [String: CGPoint] {
+        get { (try? JSONDecoder().decode([String: CGPoint].self, from: savedPositions)) ?? [:] }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                savedPositions = data
+            }
+        }
+    }
 
     // Appearance
     @AppStorage("borderColorHex") var borderColorHex: String = "#00FF00"

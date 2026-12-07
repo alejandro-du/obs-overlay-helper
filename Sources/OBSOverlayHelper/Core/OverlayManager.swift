@@ -108,45 +108,19 @@ class OverlayManager {
         guard let panel = panel, let pos = AppState.shared.currentPosition else { return }
 
         let state = AppState.shared
-        
-        var targetScreen = NSScreen.screens.first
-        if !state.targetDisplayName.isEmpty {
-            if let matchedScreen = NSScreen.screens.first(where: { $0.localizedName == state.targetDisplayName }) {
-                targetScreen = matchedScreen
-            }
-        }
-        guard let screen = targetScreen else { return }
-        
-        var w = state.overlayWidth
-        var h = state.overlayHeight
-
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-
-        // AppKit coordinates: (0,0) is bottom-left of the main screen
-        let screenRect = screen.frame
-
-        switch pos {
-        case .fullscreen:
-            w = Double(screenRect.width)
-            h = Double(screenRect.height)
-            x = screenRect.minX
-            y = screenRect.minY
-        case .topLeft:
-            x = screenRect.minX + CGFloat(state.offsetX_topLeft)
-            y = screenRect.maxY - CGFloat(h) - CGFloat(state.offsetY_topLeft)
-        case .topRight:
-            x = screenRect.maxX - CGFloat(w) - CGFloat(state.offsetX_topRight)
-            y = screenRect.maxY - CGFloat(h) - CGFloat(state.offsetY_topRight)
-        case .bottomLeft:
-            x = screenRect.minX + CGFloat(state.offsetX_bottomLeft)
-            y = screenRect.minY + CGFloat(state.offsetY_bottomLeft)
-        case .bottomRight:
-            x = screenRect.maxX - CGFloat(w) - CGFloat(state.offsetX_bottomRight)
-            y = screenRect.minY + CGFloat(state.offsetY_bottomRight)
+        guard let screenRect = state.targetScreen?.frame else { return }
+        if pos == .fullscreen {
+            panel.setFrame(screenRect, display: true)
+            return
         }
 
-        let newRect = NSRect(x: x, y: y, width: w, height: h)
+        let origin = state.origin(for: pos, on: screenRect.size)
+        let newRect = NSRect(
+            x: screenRect.minX + origin.x,
+            y: screenRect.maxY - origin.y - state.overlayHeight,
+            width: state.overlayWidth,
+            height: state.overlayHeight
+        )
         panel.setFrame(newRect, display: true)
     }
 }

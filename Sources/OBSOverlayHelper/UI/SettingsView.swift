@@ -1,8 +1,13 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 import KeyboardShortcuts
 
 struct SettingsView: View {
     @ObservedObject var state = AppState.shared
+
+    @State private var displayNames = Self.connectedDisplayNames
+    @State private var targetFrame: CGRect?
 
     var body: some View {
         TabView {
@@ -14,7 +19,8 @@ struct SettingsView: View {
                 .tabItem { Label("Layout", systemImage: "uiwindow.split.2x1") }
         }
         .padding(20)
-        .frame(width: 500, height: 450)
+        .frame(minWidth: 500, idealWidth: 560, maxWidth: .infinity,
+               minHeight: 450, idealHeight: 560, maxHeight: .infinity)
     }
 
     var shortcutsTab: some View {
@@ -78,65 +84,218 @@ struct SettingsView: View {
         .padding()
     }
 
+    private static var connectedDisplayNames: [String] {
+        Array(Set(NSScreen.screens.map(\.localizedName))).sorted()
+    }
+
+    private var selectedDisplayIsDisconnected: Bool {
+        !state.targetDisplayName.isEmpty && !displayNames.contains(state.targetDisplayName)
+    }
+
     var layoutTab: some View {
-        Form {
-            Section {
-                Picker("Target Display", selection: $state.targetDisplayName) {
-                    Text("Default (Primary)").tag("")
-                    ForEach(NSScreen.screens, id: \.localizedName) { screen in
-                        Text(screen.localizedName).tag(screen.localizedName)
+        let displaySize = targetFrame?.size ?? state.targetScreen?.frame.size ?? .zero
+        return Form {
+            Section("Display") {
+                Picker("Show overlay on", selection: $state.targetDisplayName) {
+                    Text("Primary Display").tag("")
+                    ForEach(displayNames, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                    if selectedDisplayIsDisconnected {
+                        Text("\(state.targetDisplayName) (Disconnected)").tag(state.targetDisplayName)
                     }
                 }
-            } header: { Text("Display") }
-
-            Section {
-                HStack {
-                    Text("Width:")
-                    TextField("Width", value: $state.overlayWidth, format: .number)
-                        .frame(width: 80)
-                    Text("Height:")
-                    TextField("Height", value: $state.overlayHeight, format: .number)
-                        .frame(width: 80)
+                if selectedDisplayIsDisconnected {
+                    Text("The overlay uses the primary display until the selected display reconnects.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-            } header: { Text("Base Size") }
+            }
 
-            Section {
-                HStack {
-                    Text("X:")
-                    TextField("X", value: $state.offsetX_topLeft, format: .number).frame(width: 60)
-                    Text("Y:")
-                    TextField("Y", value: $state.offsetY_topLeft, format: .number).frame(width: 60)
+            Section("Shared Overlay Size") {
+                HStack(spacing: 16) {
+                    LabeledContent("Width") {
+                        dimensionField("Width in points", value: dimensionBinding(\.overlayWidth))
+                    }
+                    LabeledContent("Height") {
+                        dimensionField("Height in points", value: dimensionBinding(\.overlayHeight))
+                    }
+                    Text("pt")
+                        .foregroundStyle(.secondary)
                 }
-            } header: { Text("Offset: Top Left") }
+                Text("All four corners share this size. Fullscreen fills the selected display.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
 
-            Section {
-                HStack {
-                    Text("X:")
-                    TextField("X", value: $state.offsetX_topRight, format: .number).frame(width: 60)
-                    Text("Y:")
-                    TextField("Y", value: $state.offsetY_topRight, format: .number).frame(width: 60)
-                }
-            } header: { Text("Offset: Top Right") }
+            Section("Positions") {
+                Text("X and Y locate the overlay’s top-left corner in points. On the display, (0, 0) is top-left.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
 
-            Section {
-                HStack {
-                    Text("X:")
-                    TextField("X", value: $state.offsetX_bottomLeft, format: .number).frame(width: 60)
-                    Text("Y:")
-                    TextField("Y", value: $state.offsetY_bottomLeft, format: .number).frame(width: 60)
-                }
-            } header: { Text("Offset: Bottom Left") }
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    GridRow {
+                        Color.clear.frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                        Text("X (pt)")
+                        Text("Y (pt)")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-            Section {
-                HStack {
-                    Text("X:")
-                    TextField("X", value: $state.offsetX_bottomRight, format: .number).frame(width: 60)
-                    Text("Y:")
-                    TextField("Y", value: $state.offsetY_bottomRight, format: .number).frame(width: 60)
+                    ForEach(OverlayPosition.corners) { position in
+                        GridRow {
+                            Text(position.rawValue)
+                            dimensionField("\(position.rawValue) X in points", value: coordinateBinding(\.x, for: position, on: displaySize))
+                            dimensionField("\(position.rawValue) Y in points", value: coordinateBinding(\.y, for: position, on: displaySize))
+                        }
+                    }
                 }
-            } header: { Text("Offset: Bottom Right") }
+            }
         }
-        .padding()
-        .frame(height: 550) // Adjust height to prevent scrolling with new section
+        .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            displayNames = Self.connectedDisplayNames
+            targetFrame = state.targetScreen?.frame
+        }
+        .onChange(of: state.targetDisplayName) { _ in
+            targetFrame = state.targetScreen?.frame
+        }
+        .onAppear {
+            displayNames = Self.connectedDisplayNames
+            targetFrame = state.targetScreen?.frame
+        }
+    }
+
+    private func coordinateBinding(
+        _ coordinate: WritableKeyPath<CGPoint, CGFloat>,
+        for position: OverlayPosition,
+        on displaySize: CGSize
+    ) -> Binding<Double> {
+        Binding {
+            state.origin(for: position, on: displaySize)[keyPath: coordinate]
+        } set: { value in
+            var origin = state.origin(for: position, on: displaySize)
+            guard origin[keyPath: coordinate] != value else { return }
+            origin[keyPath: coordinate] = value
+            state.setOrigin(origin, for: position)
+        }
+    }
+
+    private func dimensionBinding(_ dimension: ReferenceWritableKeyPath<AppState, Double>) -> Binding<Double> {
+        Binding {
+            state[keyPath: dimension]
+        } set: { value in
+            state.setOverlayDimension(dimension, to: value)
+        }
+    }
+
+    private func dimensionField(_ title: String, value: Binding<Double>) -> some View {
+        LayoutNumberField(title: title, value: value)
+    }
+}
+
+private struct LayoutNumberField: View {
+    let title: String
+    @Binding var value: Double
+    var body: some View {
+        HStack(spacing: 4) {
+            DraggableNumberField(title: title, value: $value)
+                .frame(width: 64)
+
+            Stepper(title, value: $value, step: 1)
+                .labelsHidden()
+                .accessibilityLabel(title)
+        }
+    }
+}
+
+private struct DraggableNumberField: NSViewRepresentable {
+    let title: String
+    @Binding var value: Double
+
+    func makeNSView(context: Context) -> NumberTextField {
+        let field = NumberTextField()
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.alignment = .right
+        field.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        field.setAccessibilityLabel(title)
+        field.toolTip = "Drag up or down to adjust, or click to type."
+        return field
+    }
+
+    func updateNSView(_ field: NumberTextField, context: Context) {
+        field.onValueChange = { value = $0 }
+        field.applyValue(value)
+    }
+}
+
+private final class NumberTextField: NSTextField {
+    var onValueChange: ((Double) -> Void)?
+    private var displayedValue: Double?
+
+    func applyValue(_ value: Double) {
+        guard displayedValue != value else { return }
+        displayedValue = value
+        let text = value.formatted()
+        stringValue = text
+        if let editor = currentEditor() {
+            editor.string = text
+            editor.needsDisplay = true
+        }
+        needsDisplay = true
+    }
+
+    var number: Double? {
+        let text = currentEditor()?.string ?? stringValue
+        return try? Double(text, format: .number)
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        let enteredValue = number
+        super.textDidEndEditing(notification)
+        if let enteredValue, enteredValue.isFinite {
+            displayedValue = enteredValue
+            onValueChange?(enteredValue)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return NSApp.currentEvent?.type == .leftMouseDown ? self : hit
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 1, let window, let initialValue = number,
+              let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                          until: .distantFuture, inMode: .eventTracking, dequeue: false),
+              next.type == .leftMouseDragged else {
+            super.mouseDown(with: event)
+            return
+        }
+
+        let origin = event.locationInWindow
+        let first = next.locationInWindow
+        guard abs(first.y - origin.y) > abs(first.x - origin.x) else {
+            super.mouseDown(with: event)
+            return
+        }
+
+        while let tracking = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                              until: .distantFuture, inMode: .eventTracking, dequeue: true),
+              tracking.type == .leftMouseDragged {
+            let adjustment = Double((tracking.locationInWindow.y - origin.y) / 4).rounded(.towardZero)
+            let newValue = initialValue + adjustment
+            if newValue != displayedValue {
+                applyValue(newValue)
+                // The normal redraw waits for this mouse-tracking loop to finish.
+                window.displayIfNeeded()
+                CATransaction.flush()
+                onValueChange?(newValue)
+            }
+        }
     }
 }
